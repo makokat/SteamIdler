@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Steam Idler</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- Title bar (replaces the Windows one: drag to move, double-click to maximise) -->
+<header class="titlebar" data-tauri-drag-region>
+  <div class="tb-brand" data-tauri-drag-region>
+    <img src="logo.svg" alt="" class="tb-logo">
+    <span data-tauri-drag-region>Steam Idler</span>
+  </div>
+  <div class="tb-status" id="tb-status" data-tauri-drag-region hidden><i></i><span data-tauri-drag-region></span></div>
+  <div class="tb-fill" data-tauri-drag-region></div>
+  <div class="tb-controls">
+    <button type="button" class="tb-btn" id="tb-min" title="Minimise" tabindex="-1" aria-label="Minimise">
+      <svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg>
+    </button>
+    <button type="button" class="tb-btn" id="tb-max" title="Maximise" tabindex="-1" aria-label="Maximise">
+      <svg viewBox="0 0 10 10" class="ico-max"><rect x="1" y="1" width="8" height="8" rx="1.5"/></svg>
+      <svg viewBox="0 0 10 10" class="ico-restore"><rect x="1" y="3" width="6" height="6" rx="1.2"/><path d="M3 3V2.2C3 1.5 3.5 1 4.2 1h3.6C8.5 1 9 1.5 9 2.2v3.6C9 6.5 8.5 7 7.8 7H7"/></svg>
+    </button>
+    <button type="button" class="tb-btn tb-close" id="tb-close" title="Close" tabindex="-1" aria-label="Close">
+      <svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="shell" id="shell">
+
+<!-- Offline banner -->
+<div id="offline" class="offline" hidden>
+  Lost contact with the idler engine. Restart Steam Idler if this doesn't clear up.
+</div>
+
+<!-- ============================ LOGIN ============================ -->
+<section id="login-view" class="login-view" hidden>
+  <div id="login-slot-full"><div class="login-card" id="login-card">
+    <button type="button" class="back-btn" id="login-back" hidden>
+      <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>Back
+    </button>
+    <div class="brand brand-lg">
+      <img src="logo.svg" alt="" class="brand-logo">
+      <span>Steam Idler</span>
+    </div>
+
+    <div class="auth-tabs" id="auth-tabs">
+      <button type="button" data-tab="password">
+        <svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Password
+      </button>
+      <button type="button" data-tab="qr">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M14 21h3M21 18v3M17 21h.01"/></svg>QR code
+      </button>
+    </div>
+
+    <div id="qr-panel" hidden>
+      <h1>Scan to sign in</h1>
+      <p class="muted">Open the <b>Steam Mobile app</b>, tap the <b>Steam Guard</b> shield, then tap the QR scanner and point your phone at this code.</p>
+      <div class="qr-box">
+        <div id="qr-code" class="qr-code"></div>
+        <div id="qr-loading" class="qr-overlay"><div class="spinner"></div><span>Getting a code from Steam…</span></div>
+        <div id="qr-scanned" class="qr-overlay" hidden>
+          <div class="qr-check"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+          <b>Scanned</b><span>Tap <em>Approve</em> in the Steam app</span>
+        </div>
+        <div id="qr-idle" class="qr-overlay" hidden>
+          <b id="qr-idle-title">Code expired</b>
+          <button type="button" class="btn btn-primary btn-sm" id="qr-new">
+            <svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>New code
+          </button>
+        </div>
+      </div>
+      <p class="qr-foot muted small" id="qr-foot">&nbsp;</p>
+    </div>
+
+    <form id="login-form" autocomplete="on">
+      <h1 id="login-title">Sign in to Steam</h1>
+      <p class="muted">Your password goes straight to Steam. Only a login token is saved on this PC, so you won't need to sign in again.</p>
+      <label class="field">
+        <span>Account name</span>
+        <input id="login-user" name="username" autocomplete="username" spellcheck="false" required>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button class="btn btn-primary btn-block" id="login-btn" type="submit">Sign in</button>
+    </form>
+
+    <form id="guard-form" hidden>
+      <h1>Steam Guard</h1>
+      <p class="muted" id="guard-hint"></p>
+      <label class="field">
+        <span>Code</span>
+        <input id="guard-code" class="code-input" maxlength="5" autocomplete="one-time-code" spellcheck="false" required>
+      </label>
+      <button class="btn btn-primary btn-block" id="guard-btn" type="submit">Continue</button>
+      <button class="btn btn-ghost btn-block" id="guard-cancel" type="button">Cancel</button>
+    </form>
+
+    <div id="login-wait" class="login-wait" hidden>
+      <div class="spinner"></div>
+      <p id="login-wait-text">Signing in…</p>
+    </div>
+
+    <p id="login-error" class="form-error" hidden></p>
+  </div></div>
+  <p class="login-foot">Runs only on this computer · nothing is uploaded anywhere</p>
+</section>
+
+<!-- ============================ APP ============================ -->
+<section id="app-view" class="app" hidden>
+  <aside class="sidebar">
+
+    <div class="side-head">
+      <p class="nav-label">Accounts</p>
+      <button class="link-btn" id="all-btn" type="button">Start all</button>
+    </div>
+    <ul id="acct-list" class="acct-list"></ul>
+    <button class="add-acct" id="add-acct-btn" type="button">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add account
+    </button>
+
+    <p class="nav-label">Mode</p>
+    <nav class="modes">
+      <button class="mode" data-mode="farm">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="12" height="16" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v13"/></svg>
+        <span><b>Card Farm</b><small>Collect trading card drops</small></span>
+      </button>
+      <button class="mode" data-mode="idle">
+        <svg viewBox="0 0 24 24"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-4 3.6L2 15a3 3 0 0 0 5.3 2.3L9 15h6l1.7 2.3A3 3 0 0 0 22 15l-.7-6.4A4 4 0 0 0 17.3 5z"/></svg>
+        <span><b>Game Idler</b><small>Idle games you pick</small></span>
+      </button>
+    </nav>
+
+    <p class="nav-label">Tools</p>
+    <nav class="modes">
+      <button class="mode" data-view="redeem">
+        <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M17 6l3 3M14.5 8.5l2.5 2.5"/></svg>
+        <span><b>Redeem Keys</b><small>Activate game keys</small></span>
+      </button>
+    </nav>
+
+    <div class="sidebar-fill"></div>
+
+    <div class="account">
+      <div class="avatar" id="avatar"></div>
+      <div class="account-text">
+        <b id="acct-name">—</b>
+        <div class="persona" id="persona">
+          <button type="button" class="persona-btn" id="persona-btn" title="Online status" aria-haspopup="listbox" aria-expanded="false">
+            <i id="persona-dot"></i><span id="persona-label">Online</span>
+            <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <ul class="persona-menu" id="persona-menu" role="listbox" aria-label="Online status" hidden></ul>
+        </div>
+      </div>
+      <button class="icon-btn" id="remove-btn" title="Remove this account">
+        <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+   <div id="dash-view">
+    <div id="signed-out" class="notice" hidden>
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+      <div><b>This account is signed out</b><span id="signed-out-text">Sign in again to keep idling on it.</span></div>
+      <button class="btn btn-primary btn-sm" id="resign-btn">Sign in again</button>
+    </div>
+    <header class="topbar">
+      <div>
+        <h1 id="mode-title">Card Farm</h1>
+        <p class="muted" id="mode-sub"></p>
+      </div>
+      <div class="top-actions">
+        <span class="pill" id="status-pill"><i></i><span>Ready</span></span>
+        <button class="btn btn-primary btn-lg" id="toggle-btn">
+          <svg viewBox="0 0 24 24" class="ico-play"><path d="M7 4.5v15l13-7.5z"/></svg>
+          <svg viewBox="0 0 24 24" class="ico-stop"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          <span>Start</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="stats">
+      <div class="stat">
+        <span class="stat-label">Games running</span>
+        <span class="stat-value"><b id="st-running">0</b><small id="st-max">/ 33</small></span>
+        <div class="meter"><div id="st-meter"></div></div>
+      </div>
+      <div class="stat">
+        <span class="stat-label" id="st2-label">Cards remaining</span>
+        <span class="stat-value"><b id="st2-value">—</b></span>
+        <span class="stat-sub" id="st2-sub">&nbsp;</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label" id="st3-label">Next refresh</span>
+        <span class="stat-value"><b id="st3-value">—</b></span>
+        <span class="stat-sub" id="st3-sub">&nbsp;</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Session</span>
+        <span class="stat-value"><b id="st4-value">—</b></span>
+        <span class="stat-sub" id="st4-sub">&nbsp;</span>
+      </div>
+    </section>
+
+    <section class="columns">
+      <div class="panel games-panel">
+        <div class="panel-head">
+          <h2 id="games-title">Now farming</h2>
+          <span class="muted small" id="games-count"></span>
+        </div>
+        <div id="games" class="games"></div>
+        <div id="games-empty" class="empty" hidden></div>
+        <div id="queue-wrap" hidden>
+          <div class="panel-head sub-head">
+            <h3>Up next</h3>
+            <span class="muted small" id="queue-count"></span>
+          </div>
+          <ul id="queue" class="queue"></ul>
+        </div>
+      </div>
+
+      <div class="side">
+        <!-- Card farm settings -->
+        <div class="panel" id="farm-panel">
+          <div class="panel-head"><h2>Farm settings</h2></div>
+
+          <div class="setting">
+            <div class="setting-top">
+              <span>Reopen games every</span>
+              <span class="input-unit"><input type="number" id="refresh-input" min="1" max="1440" step="1"><em>min</em></span>
+            </div>
+            <div class="segments" id="refresh-presets">
+              <button data-v="1">1m</button><button data-v="5">5m</button><button data-v="10">10m</button><button data-v="15">15m</button><button data-v="30">30m</button><button data-v="60">1h</button>
+            </div>
+            <p class="hint">Closes every farmed game and opens it again. Restarting a game can make card drops come in sooner.</p>
+          </div>
+
+          <div class="setting row">
+            <span>Check for new drops every</span>
+            <select id="check-select">
+              <option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option>
+            </select>
+          </div>
+
+          <div class="setting row">
+            <span>Farm first</span>
+            <select id="sort-select">
+              <option value="most">Most drops left</option>
+              <option value="fewest">Fewest drops left</option>
+              <option value="playtime">Most playtime</option>
+            </select>
+          </div>
+
+          <div class="setting-foot">
+            <span class="muted small" id="check-info">Not checked yet</span>
+            <button class="btn btn-ghost btn-sm" id="check-btn">
+              <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>Check now
+            </button>
+          </div>
+        </div>
+
+        <!-- Idle mode game picker -->
+        <div class="panel" id="idle-panel">
+          <div class="panel-head">
+            <h2>Your games</h2>
+            <span class="count-badge" id="idle-count">0 / 33</span>
+          </div>
+          <form id="add-form" class="add-row">
+            <input id="add-input" placeholder="App ID, e.g. 730 or a store link" spellcheck="false" autocomplete="off">
+            <button class="btn btn-primary btn-sm" type="submit">Add</button>
+          </form>
+          <p class="hint">Paste several at once, separated by spaces or commas. Find an app ID in a game's store page link: store.steampowered.com/app/<b>730</b>/</p>
+          <ul id="chips" class="chips"></ul>
+          <div class="setting-foot" id="idle-foot">
+            <span class="muted small" id="idle-left"></span>
+            <button class="btn btn-ghost btn-sm" id="clear-btn">Clear all</button>
+          </div>
+        </div>
+
+        <!-- Activity -->
+        <div class="panel log-panel">
+          <div class="panel-head"><h2>Activity</h2></div>
+          <ol id="log" class="log"></ol>
+        </div>
+      </div>
+    </section>
+   </div>
+
+   <!-- Redeem keys -->
+   <div id="redeem-view" hidden>
+    <header class="topbar">
+      <div>
+        <h1>Redeem Keys</h1>
+        <p class="muted">Activate Steam game keys on any of your accounts.</p>
+      </div>
+    </header>
+    <section class="columns redeem-cols">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Keys</h2>
+          <span class="count-badge" id="key-count">0 keys</span>
+        </div>
+        <label class="field field-top">
+          <span>Redeem on</span>
+          <select id="redeem-account"></select>
+        </label>
+        <label class="field">
+          <span>Paste keys</span>
+          <textarea id="keys-input" rows="9" spellcheck="false" placeholder="AAAAA-BBBBB-CCCCC&#10;DDDDD-EEEEE-FFFFF&#10;&#10;Paste any text: keys are picked out automatically."></textarea>
+        </label>
+        <p class="hint">Keys are redeemed one at a time. Steam limits failed attempts (roughly 10 per hour), so the idler stops if it hits the limit.</p>
+        <button class="btn btn-primary btn-block redeem-go" id="redeem-btn">
+          <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5" style="fill:none;stroke:currentColor"/><path d="M10.7 12.3L20 3M17 6l3 3" style="fill:none;stroke:currentColor"/></svg>
+          <span>Redeem keys</span>
+        </button>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Results</h2>
+          <div class="head-actions">
+            <button class="btn btn-ghost btn-sm" id="copy-unused" hidden>Copy unused keys</button>
+            <button class="btn btn-ghost btn-sm" id="clear-results" hidden>Clear</button>
+          </div>
+        </div>
+        <p class="muted small" id="redeem-summary" hidden></p>
+        <ul id="redeem-results" class="results"></ul>
+        <div id="redeem-empty" class="empty">
+          <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M17 6l3 3M14.5 8.5l2.5 2.5"/></svg>
+          <b>No keys redeemed yet</b><span>Results show up here, one line per key.</span>
+        </div>
+      </div>
+    </section>
+   </div>
+
+   <div id="login-slot-main" class="login-slot-main" hidden></div>
+  </main>
+</section>
+
+</div><!-- /shell -->
+
+<!-- Confirm dialog -->
+<div id="modal" class="modal" hidden>
+  <div class="modal-card">
+    <h3 id="modal-title"></h3>
+    <p class="muted" id="modal-text"></p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="modal-no">Cancel</button>
+      <button class="btn btn-primary" id="modal-yes">Continue</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts" class="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

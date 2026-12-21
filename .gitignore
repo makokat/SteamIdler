@@ -1,0 +1,17 @@
+# Build output and local toolchain caches
+target/
+gen/
+.cargo-home/
+
+# Never commit saved accounts: these files hold Steam login tokens
+data/
+webview/
+config.json
+guard.json
+*.json.tmp
+
+# Local settings and secrets
+.env
+.env.*
+*.pem
+*.pfx

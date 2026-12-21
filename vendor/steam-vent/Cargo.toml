@@ -1,0 +1,49 @@
+# Vendored copy of steam-vent 0.5.0 (MIT, by Robin Appelman, https://codeberg.org/steam-vent/steam-vent)
+# with small patches for Steam Idler. See PATCHES.md.
+[package]
+name = "steam-vent"
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.88.0"
+license = "MIT"
+description = "Interact with the Steam network via rust (patched for Steam Idler)"
+publish = false
+
+[lib]
+name = "steam_vent"
+path = "src/lib.rs"
+
+[dependencies]
+steam-vent-proto-common = "0.5.1"
+steam-vent-proto-steam = "0.5.2"
+steam-vent-crypto = "0.2"
+tokio = { version = "1.47.1", features = ["net", "io-util", "macros", "io-std", "time", "sync", "rt"] }
+tokio-util = { version = "0.7.16", features = ["codec"] }
+tokio-stream = { version = "0.1.17", features = ["sync"] }
+tokio-tungstenite = { version = "0.29.0", features = ["rustls-tls-webpki-roots"] }
+rustls = "0.23.31"
+webpki-roots = "1.0.2"
+binrw = "0.15.0"
+thiserror = "2.0.16"
+bytes = "1.10.1"
+protobuf = "=3.5.1"
+bytemuck = { version = "1.23.2", features = ["derive"] }
+crc = "3.3.0"
+byteorder = "1.5.0"
+flate2 = "1.1.2"
+steamid-ng = "3.0.0"
+futures-util = { version = "0.3.31", features = ["sink"] }
+dashmap = "6.1.0"
+tracing = "0.1.41"
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.143"
+reqwest = { version = "0.13.2", features = ["json"] }
+rsa = "0.9.10"
+num-traits = "0.2.19"
+num-bigint-dig = "0.8.6"
+base64 = "0.22.1"
+num_enum = "0.7.4"
+directories = "6.0.0"
+another-steam-totp = "0.4.2"
+async-stream = "0.3.6"
+rand = "0.10.0"
