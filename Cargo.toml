@@ -1,6 +1,6 @@
 [package]
 name = "steam-idler"
-version = "2.0.0"
+version = "2.1.0"
 description = "Desktop Steam idler with a built-in trading card farm"
 edition = "2024"
 rust-version = "1.88"

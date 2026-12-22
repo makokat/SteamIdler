@@ -43,6 +43,11 @@ use tokio_util::sync::CancellationToken;
 pub const MAX_APPS: usize = 33;
 /// How long games stay closed during a refresh before being reopened.
 const RESTART_PAUSE: Duration = Duration::from_secs(3);
+/// After you quit a game, wait this long before idling again, so restarting it or switching
+/// to another game isn't interrupted.
+const RESUME_DELAY: Duration = Duration::from_secs(30);
+/// After a reconnect, give Steam a moment to report a game in progress before idling again.
+const RECONNECT_SETTLE: Duration = Duration::from_secs(5);
 const MAX_LOGS: usize = 200;
 const SNAPSHOT_LOGS: usize = 80;
 /// Pause between key redemptions, to stay clear of Steam's rate limit.
@@ -261,6 +266,9 @@ struct Account {
     running: bool,
     paused: bool,
     blocked: bool,
+    /// When idling comes back after your own game ended (only while paused).
+    resume_at: Option<u64>,
+    resume_gen: u64,
     scanning: bool,
     restarting: bool,
     active: Vec<Game>,
@@ -308,6 +316,8 @@ impl Account {
             running: false,
             paused: false,
             blocked: false,
+            resume_at: None,
+            resume_gen: 0,
             scanning: false,
             restarting: false,
             active: Vec::new(),
@@ -395,6 +405,8 @@ impl Account {
         let was = self.running;
         self.running = false;
         self.paused = false;
+        self.resume_at = None;
+        self.resume_gen += 1;
         self.scanning = false;
         self.restarting = false;
         self.active.clear();
@@ -482,6 +494,7 @@ impl Account {
             "mode": self.cfg.mode,
             "running": self.running,
             "paused": self.paused,
+            "resumeAt": self.resume_at,
             "scanning": self.scanning,
             "restarting": self.restarting,
             "settings": self.cfg.settings,
@@ -772,15 +785,14 @@ impl Hub {
             let label = if a.cfg.account_name.is_empty() { "your account".to_string() } else { a.cfg.account_name.clone() };
             a.log("success", if reconnect { "Reconnected to Steam.".to_string() } else { format!("Signed in to Steam as {label}.") });
             a.apply_persona();
-            if a.running {
-                a.apply_playing(); // Steam forgets what we were playing after a reconnect
-            }
+            a.blocked = false; // Steam reports it again if a game is in progress
             a.conn_gen
         });
         let Some(tag) = tag else {
             spawn(async move { conn.close().await });
             return;
         };
+        self.resume_after_logon(id, tag);
         self.watch_connection(id, conn.clone(), tag);
         self.load_profile(id, &steam_id);
         self.renew_token(id, conn);
@@ -798,12 +810,20 @@ impl Hub {
         let closed = conn.closed();
         let mut logged_off = conn.on::<CMsgClientLoggedOff>();
         let mut playing = conn.on::<CMsgClientPlayingSessionState>();
+        // Steam sends the playing state right after sign-in, possibly before we subscribed.
+        for raw in conn.take_unprocessed() {
+            if raw.kind == EMsg::k_EMsgClientPlayingSessionState {
+                if let Ok(m) = raw.into_message::<CMsgClientPlayingSessionState>() {
+                    self.on_playing_state(&id, tag, m.playing_blocked(), m.playing_app());
+                }
+            }
+        }
         drop(conn);
         spawn(async move {
             tokio::pin!(closed);
             loop {
                 tokio::select! {
-                    _ = &mut closed => break,
+                    biased; // read the sign-out reason before noticing the closed socket
                     Some(msg) = logged_off.next() => {
                         if let Ok(m) = msg {
                             let code = m.eresult();
@@ -815,6 +835,7 @@ impl Hub {
                             hub.on_playing_state(&id, tag, m.playing_blocked(), m.playing_app());
                         }
                     }
+                    _ = &mut closed => break,
                 }
             }
             hub.on_disconnected(&id, tag);
@@ -837,7 +858,17 @@ impl Hub {
                 return None;
             }
             a.auth.status = "reconnecting";
+            a.blocked = false;
+            a.resume_at = None;
+            a.resume_gen += 1;
             match reason {
+                // Launching a game on Steam signs out the session that was idling.
+                Some(6) if a.running => {
+                    a.paused = true;
+                    a.auth.error = None;
+                    a.log("warn", "You started a game, so Steam signed the idler out. Signing back in in 60s; idling resumes once you're done playing.");
+                    Some(Duration::from_secs(60))
+                }
                 Some(6) | Some(34) => {
                     a.auth.error = Some("This Steam session was replaced by another sign-in.".into());
                     a.log("warn", "This Steam session was replaced by another sign-in. Retrying in 60s.");
@@ -860,22 +891,83 @@ impl Hub {
         }
     }
 
+    /// Steam tells us whether this account is in a game in another session (your own Steam
+    /// client, on this PC or elsewhere).
     fn on_playing_state(self: &Arc<Self>, id: &str, tag: u64, blocked: bool, app: u32) {
-        self.with(id, |a| {
+        let ended = self.with(id, |a| {
             if a.conn_gen != tag {
-                return;
+                return false;
             }
             a.blocked = blocked;
-            if blocked && a.running && !a.paused {
-                a.paused = true;
-                let what = if app > 0 { a.name_of(app) } else { "a game".into() };
-                a.log("warn", format!("You're playing {what} on another device. Idling is paused until you stop."));
-            } else if !blocked && a.paused {
-                a.paused = false;
-                a.log("info", "Your other game session ended. Resuming idling.");
-                a.apply_playing();
+            if !a.running {
+                return false;
             }
+            if blocked {
+                if !a.paused || a.resume_at.is_some() {
+                    let what = a.names.get(&app).cloned().unwrap_or_else(|| "a game".into());
+                    a.log("warn", format!("You're playing {what}. Idling is paused and resumes when you're done."));
+                }
+                a.paused = true;
+                a.resume_at = None;
+                a.resume_gen += 1; // cancels a pending resume
+                return false;
+            }
+            a.paused && a.resume_at.is_none()
         });
+        if ended == Some(true) {
+            self.with(id, |a| a.log("info", format!("You stopped playing. Idling resumes in {}s.", RESUME_DELAY.as_secs())));
+            self.schedule_resume(id);
+        }
+    }
+
+    /// Un-pauses after RESUME_DELAY, unless another game starts first.
+    fn schedule_resume(self: &Arc<Self>, id: &str) {
+        let Some(tag) = self.with(id, |a| {
+            a.resume_gen += 1;
+            a.resume_at = Some(now_ms() + RESUME_DELAY.as_millis() as u64);
+            a.resume_gen
+        }) else {
+            return;
+        };
+        let hub = self.clone();
+        let id = id.to_string();
+        spawn(async move {
+            sleep(RESUME_DELAY).await;
+            hub.finish_resume(&id, tag);
+        });
+    }
+
+    fn finish_resume(&self, id: &str, tag: u64) {
+        self.with(id, |a| {
+            if a.resume_gen != tag || !a.running || !a.paused || a.blocked || a.auth.status != "loggedIn" {
+                return;
+            }
+            a.paused = false;
+            a.resume_at = None;
+            a.apply_playing();
+            a.log("success", "Idling resumed.");
+        });
+    }
+
+    /// Steam forgets what we were playing after a reconnect. Reopen the games, but never on
+    /// top of a game you're playing yourself.
+    fn resume_after_logon(self: &Arc<Self>, id: &str, conn_tag: u64) {
+        match self.with(id, |a| (a.running, a.paused)) {
+            Some((true, true)) => self.schedule_resume(id),
+            Some((true, false)) => {
+                let hub = self.clone();
+                let id = id.to_string();
+                spawn(async move {
+                    sleep(RECONNECT_SETTLE).await;
+                    hub.with(&id, |a| {
+                        if a.conn_gen == conn_tag {
+                            a.apply_playing(); // does nothing if paused or stopped meanwhile
+                        }
+                    });
+                });
+            }
+            _ => {}
+        }
     }
 
     fn load_profile(self: &Arc<Self>, id: &str, steam_id: &str) {
@@ -1583,7 +1675,7 @@ impl Hub {
                     a.apply_playing();
                     a.log("success", format!("Idling {}.", plural(a.active.len(), "game")));
                     if a.paused {
-                        a.log("warn", "You're in a game on another device. Idling starts once you stop playing.");
+                        a.log("warn", "You're in a game. Idling starts once you stop playing.");
                     }
                     return Ok(None);
                 }
@@ -1698,6 +1790,9 @@ impl Hub {
                 }
                 hub.with(&id, |a| {
                     a.restarting = false;
+                    if a.paused {
+                        return; // you started a game while ours were closed
+                    }
                     a.apply_playing();
                     let n = a.active.len();
                     a.log("info", format!("Refreshed {} (closed and reopened).", plural(n, "game")));
@@ -1802,7 +1897,7 @@ impl Hub {
                 let q = if queued > 0 { format!(", {queued} waiting in queue") } else { String::new() };
                 a.log(if initial { "success" } else { "info" }, format!("Farming {} at once{q}.", plural(a.active.len(), "game")));
                 if initial && a.paused {
-                    a.log("warn", "You're in a game on another device. Farming starts once you stop playing.");
+                    a.log("warn", "You're in a game. Farming starts once you stop playing.");
                 }
             }
         });
@@ -1951,4 +2046,76 @@ fn redeem_message(detail: i32) -> Option<&'static str> {
 #[allow(dead_code)]
 fn _eresult_used(e: EResult) -> i32 {
     e as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hub() -> Arc<Hub> {
+        let mut a = Account::new(AccountRecord { id: "a".into(), refresh_token: "t".into(), ..Default::default() });
+        a.auth.status = "loggedIn";
+        a.running = true;
+        Arc::new(Hub {
+            state: Mutex::new(HubState { accounts: vec![a], pending: None, last_added: (None, 0) }),
+            changed: tokio::sync::Notify::new(),
+        })
+    }
+
+    /// (paused, resume pending, resume_gen)
+    fn st(h: &Hub) -> (bool, bool, u64) {
+        h.with("a", |a| (a.paused, a.resume_at.is_some(), a.resume_gen)).unwrap()
+    }
+
+    #[test]
+    fn resumes_after_playing() {
+        let h = hub();
+        h.on_playing_state("a", 0, true, 730);
+        assert!(matches!(st(&h), (true, false, _)));
+        h.on_playing_state("a", 0, false, 0);
+        let (paused, pending, tag) = st(&h);
+        assert!(paused && pending);
+        h.on_playing_state("a", 0, false, 0); // a repeat must not restart the countdown
+        assert_eq!(st(&h).2, tag);
+        h.finish_resume("a", tag);
+        assert!(matches!(st(&h), (false, false, _)));
+    }
+
+    #[test]
+    fn starting_another_game_cancels_the_resume() {
+        let h = hub();
+        h.on_playing_state("a", 0, true, 730);
+        h.on_playing_state("a", 0, false, 0);
+        let tag = st(&h).2;
+        h.on_playing_state("a", 0, true, 440);
+        h.finish_resume("a", tag);
+        assert!(matches!(st(&h), (true, false, _)));
+    }
+
+    #[test]
+    fn stays_paused_after_reconnect_while_playing() {
+        let h = hub();
+        // Kicked by the game launch, then signed in again.
+        h.with("a", |a| a.paused = true);
+        h.resume_after_logon("a", 0);
+        let tag = st(&h).2;
+        assert!(st(&h).1);
+        h.on_playing_state("a", 0, true, 730); // still in the game
+        h.finish_resume("a", tag);
+        assert!(matches!(st(&h), (true, false, _)));
+        h.on_playing_state("a", 0, false, 0);
+        h.finish_resume("a", st(&h).2);
+        assert!(!st(&h).0);
+    }
+
+    #[test]
+    fn stop_cancels_the_resume() {
+        let h = hub();
+        h.on_playing_state("a", 0, true, 730);
+        h.on_playing_state("a", 0, false, 0);
+        let tag = st(&h).2;
+        h.stop("a").unwrap();
+        h.finish_resume("a", tag);
+        assert_eq!(h.with("a", |a| (a.running, a.paused, a.resume_at)), Some((false, false, None)));
+    }
 }

@@ -109,7 +109,7 @@ function accountStatus(a) {
   if (st === 'loggedOut') return ['out', 'Signed out'];
   if (st === 'loggingIn') return ['warn', 'Signing in…'];
   if (st === 'reconnecting') return ['warn', 'Reconnecting…'];
-  if (a.running && a.paused) return ['warn', 'Paused: in a game'];
+  if (a.running && a.paused) return ['warn', a.resumeAt ? 'Resuming soon…' : 'Paused: in a game'];
   if (a.running && a.scanning && !a.active.length) return ['run', 'Scanning badges…'];
   if (a.running) return ['run', `${a.mode === 'farm' ? 'Farming' : 'Idling'} · ${plural(a.active.length, 'game')}`];
   if (a.redeem && a.redeem.running) return ['run', 'Redeeming keys…'];
@@ -186,7 +186,7 @@ function renderTitleStatus() {
   const who = running.length > 1 ? ` · ${plural(running.length, 'account')}` : '';
   el.lastElementChild.textContent = live.length
     ? `${running.some((a) => a.mode === 'farm') ? 'Farming' : 'Idling'} ${plural(games, 'game')}${who}`
-    : `Paused: in a game elsewhere${who}`;
+    : `${running.some((a) => a.resumeAt) ? 'Resuming soon' : 'Paused: you\'re in a game'}${who}`;
 }
 
 function renderSidebar() {
@@ -316,7 +316,7 @@ function renderDash() {
   if (out) { cls = 'warn'; label = 'Signed out'; }
   else if (A.auth.status === 'loggingIn') { cls = 'busy'; label = 'Signing in'; }
   else if (A.auth.status === 'reconnecting') { cls = 'warn'; label = 'Reconnecting'; }
-  else if (A.running && A.paused) { cls = 'warn'; label = 'Paused: you\'re in a game'; }
+  else if (A.running && A.paused) { cls = 'warn'; label = A.resumeAt ? `Resuming in ${dur(Math.max(0, A.resumeAt - now()))}` : 'Paused: you\'re in a game'; }
   else if (A.running && busy) { cls = 'busy'; label = 'Scanning badges'; }
   else if (A.running && A.restarting) { cls = 'busy'; label = 'Refreshing games'; }
   else if (A.running) { cls = 'on'; label = farm ? 'Farming' : 'Idling'; }
@@ -358,6 +358,9 @@ function tick() {
   if (!$('#qr-panel').hidden) qrTick();
   if (!A || $('#app-view').hidden || view !== 'dash') return;
   const t = now();
+  if (A.running && A.paused && A.resumeAt && A.auth.status === 'loggedIn') {
+    $('#status-pill span').textContent = `Resuming in ${dur(Math.max(0, A.resumeAt - t))}`;
+  }
   const farm = A.mode === 'farm';
   const uptime = A.running && A.startedAt ? t - A.startedAt : 0;
 

@@ -7,7 +7,7 @@ to be running.
 
 ## Install
 
-Download `Steam Idler_2.0.0_x64-setup.exe` from the Releases page and run it. It installs to
+Download `Steam Idler_2.1.0_x64-setup.exe` from the Releases page and run it. It installs to
 `C:\SteamIdler` without admin rights and adds Start menu and desktop shortcuts.
 It needs Microsoft Edge WebView2, which comes with Windows 10 and 11.
 
@@ -37,7 +37,8 @@ an icon in the system tray (bottom right). Click the icon to bring the window ba
 Right-click it for *Start all*, *Stop all* and *Quit*. If nothing is idling, closing the
 window quits the app.
 
-If you're playing a game on another PC, idling pauses by itself and resumes once you stop.
+**Playing a game yourself** pauses idling on that account. About 30 seconds after you quit the
+game, idling picks up where it left off. Other accounts keep idling the whole time.
 
 ## Where data is kept
 
